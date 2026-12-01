@@ -60,7 +60,7 @@ if defined ISCC (
     echo.
     echo ============================================
     echo   SUCCESS! Installer created at:
-    echo   installer_output\AntiMonitor_Setup_1.0.4.exe
+    echo   installer_output\AntiMonitor_Setup_1.0.5.exe
     echo ============================================
 ) else (
     echo       Inno Setup 6 not found in standard paths.

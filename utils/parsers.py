@@ -1,11 +1,43 @@
 """Regex parsers for Antigravity log lines."""
 
 import re
+from datetime import datetime, timedelta
 from typing import Optional
 
 QUOTA_PATTERN = re.compile(
     r'RESOURCE_EXHAUSTED.*?Resets\s+in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?'
 )
+
+GLOG_TS_PATTERN = re.compile(
+    r'[IWEF](\d{2})(\d{2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?'
+)
+
+
+def parse_log_timestamp(
+    line: str,
+    reference_now: Optional[datetime] = None,
+) -> Optional[datetime]:
+    """Extract local glog timestamp (e.g. ``I1201 23:27:47.282369``) as datetime."""
+    match = GLOG_TS_PATTERN.search(line)
+    if not match:
+        return None
+    ref = reference_now or datetime.now()
+    month = int(match.group(1))
+    day = int(match.group(2))
+    hour = int(match.group(3))
+    minute = int(match.group(4))
+    second = int(match.group(5))
+    frac = match.group(6) or '0'
+    microsecond = int(frac.ljust(6, '0')[:6])
+
+    for year in (ref.year, ref.year - 1, ref.year + 1):
+        try:
+            candidate = datetime(year, month, day, hour, minute, second, microsecond)
+        except ValueError:
+            continue
+        if abs((candidate - ref).days) <= 180:
+            return candidate
+    return None
 
 
 def parse_quota_line(line: str) -> Optional[str]:

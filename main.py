@@ -41,6 +41,7 @@ def main():
     def on_process_change(running: bool):
         controller.antigravity_running = running
         if running:
+            controller.check_active_account()
             log_watcher.activate()
         else:
             log_watcher.deactivate()
@@ -51,7 +52,11 @@ def main():
             pass
 
     proc_detector = ProcessDetector(
-        ANTIGRAVITY_PROCESS, PROCESS_CHECK_INTERVAL, on_process_change)
+        ANTIGRAVITY_PROCESS,
+        PROCESS_CHECK_INTERVAL,
+        on_process_change,
+        on_storage_change=controller.check_active_account,
+    )
 
     # ── UI ─────────────────────────────────────────────────────────
     app = MainWindow(controller)

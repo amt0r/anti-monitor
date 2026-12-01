@@ -532,6 +532,7 @@ class MainWindow(ctk.CTk):
             _tkinter.setbusywaitinterval(FG_BUSY_WAIT_MS)
         except Exception:
             pass
+        self._ctrl.check_active_account()
         self.deiconify()
         self.refresh()
         self.lift()

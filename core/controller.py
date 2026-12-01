@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import os
 import threading
+import time
+from collections import deque
 from datetime import datetime, timedelta
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 from models.account import AccountStatus
 from storage.json_store import JsonStore
 from utils.constants import APP_STORAGE_PATH
 from utils.parsers import parse_cooldown_to_seconds
 from utils.safe_io import safe_read_json
+
+
+def _ns_to_local_datetime(mtime_ns: int) -> datetime:
+    sec, nsec = divmod(mtime_ns, 1_000_000_000)
+    return datetime.fromtimestamp(sec).replace(microsecond=nsec // 1000)
 
 
 class Controller:
@@ -22,10 +29,19 @@ class Controller:
         self._accounts: Dict[str, AccountStatus] = {}
         self._order: List[str] = []
         self._lock = threading.Lock()
+        self._storage_lock = threading.Lock()
         self._antigravity_running = False
         self._active_email: Optional[str] = None
         self._storage_stat: Optional[tuple[int, int]] = None
+        self._account_history: Deque[Tuple[datetime, str]] = deque(maxlen=20)
+        self._history_evicted = False
         self._load()
+        settings = self._store.load_settings()
+        saved_active = settings.get('last_active_email')
+        self._prev_saved_active: Optional[str] = (
+            saved_active if isinstance(saved_active, str) and '@' in saved_active else None
+        )
+        self._saved_active_email: Optional[str] = self._prev_saved_active
         self.check_active_account()
 
     # ── internal ───────────────────────────────────────────────────
@@ -65,63 +81,145 @@ class Controller:
 
     def check_active_account(self) -> Optional[str]:
         """Safely read active account from Antigravity storage (cached by mtime & size)."""
-        try:
-            st = os.stat(APP_STORAGE_PATH)
-            sig = (st.st_mtime_ns, st.st_size)
-        except OSError:
+        with self._storage_lock:
+            try:
+                st = os.stat(APP_STORAGE_PATH)
+                sig = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                return None
+
+            if sig == self._storage_stat:
+                return self._active_email
+
+            data = safe_read_json(str(APP_STORAGE_PATH))
+            if data is None:
+                # Brief retry in case Antigravity is mid-replacement of app_storage.json
+                time.sleep(0.05)
+                try:
+                    st = os.stat(APP_STORAGE_PATH)
+                    sig = (st.st_mtime_ns, st.st_size)
+                except OSError:
+                    return None
+                data = safe_read_json(str(APP_STORAGE_PATH))
+
+            if data is not None:
+                self._storage_stat = sig
+                # Try new key first (agy.*), fallback to old (jetski.*)
+                email = data.get('agy.onboarding.lastLoginUsername') or data.get('jetski.onboarding.lastLoginUsername')
+                if email and isinstance(email, str) and '@' in email:
+                    email = email.strip()
+                    file_dt = _ns_to_local_datetime(sig[0])
+                    changed = False
+                    should_save_active = False
+                    with self._lock:
+                        if not self._account_history or self._account_history[-1][1] != email:
+                            if len(self._account_history) == self._account_history.maxlen:
+                                self._history_evicted = True
+                            self._account_history.append((file_dt, email))
+                        if self._active_email != email:
+                            self._active_email = email
+                            changed = True
+                        if self._saved_active_email != email:
+                            self._saved_active_email = email
+                            should_save_active = True
+                        if email not in self._accounts:
+                            self._accounts[email] = AccountStatus(email=email, status='AVAILABLE')
+                            if email not in self._order:
+                                self._order.append(email)
+                            self._save()
+                            changed = True
+                    if should_save_active:
+                        settings = self._store.load_settings()
+                        settings['last_active_email'] = email
+                        self._store.save_settings(settings)
+                    if changed:
+                        self._notify()
+                    return email
             return None
 
-        if sig == self._storage_stat:
-            return self._active_email
+    def _resolve_account_at_locked(
+        self,
+        event_time: datetime,
+        fallback_email: Optional[str],
+    ) -> Optional[str]:
+        """Resolve which account was active at *event_time* (must hold self._lock)."""
+        if not self._account_history:
+            return fallback_email or self._active_email
 
-        data = safe_read_json(str(APP_STORAGE_PATH))
-        if data is not None:
-            self._storage_stat = sig
-            # Try new key first (agy.*), fallback to old (jetski.*)
-            email = data.get('agy.onboarding.lastLoginUsername') or data.get('jetski.onboarding.lastLoginUsername')
-            if email and isinstance(email, str) and '@' in email:
-                email = email.strip()
-                changed = False
-                with self._lock:
-                    if self._active_email != email:
-                        self._active_email = email
-                        changed = True
-                    if email not in self._accounts:
-                        self._accounts[email] = AccountStatus(email=email, status='AVAILABLE')
-                        if email not in self._order:
-                            self._order.append(email)
-                        self._save()
-                        changed = True
-                if changed:
-                    self._notify()
-                return email
+        matched: Optional[str] = None
+        for ts, hist_email in self._account_history:
+            if ts <= event_time:
+                matched = hist_email
+            else:
+                break
+
+        if matched is not None:
+            return matched
+
+        # Cold-start protection: event_time is older than the earliest recorded switch
+        oldest_email = self._account_history[0][1]
+        if self._prev_saved_active and not self._history_evicted:
+            # If previous session had a different active account, attribute to it;
+            # if it was the same account, the file was merely touched later.
+            return self._prev_saved_active
+
+        # No prior saved history before oldest_ts -> ignore stale pre-switch error
+        # instead of wrongly locking the newly signed-in account.
+        if fallback_email and fallback_email != oldest_email:
+            return fallback_email
         return None
 
     # ── quota event (called from LogWatcher thread) ────────────────
-    def on_quota_exhausted(self, email: str, cooldown_raw: str):
+    def on_quota_exhausted(
+        self,
+        email: Optional[str],
+        cooldown_raw: str,
+        event_time: Optional[datetime] = None,
+    ):
+        # Sync app_storage.json first so rapid A->B switches are already in _account_history
+        self.check_active_account()
+
+        changed = False
         with self._lock:
+            if event_time is not None:
+                target_email = self._resolve_account_at_locked(event_time, fallback_email=email)
+            else:
+                target_email = email or self._active_email
+
+            if not target_email:
+                return
+
+            if self._active_email is None:
+                self._active_email = target_email
+                changed = True
+
             secs = parse_cooldown_to_seconds(cooldown_raw)
             now = datetime.now()
             unblock = now + timedelta(seconds=secs)
 
-            acc = self._accounts.get(email)
+            acc = self._accounts.get(target_email)
             if acc:
-                if acc.unblock_at and acc.unblock_at > unblock:
-                    return              # already has a later lock
-                acc.status = 'LOCKED'
-                acc.cooldown_raw = cooldown_raw
-                acc.locked_at = now
-                acc.unblock_at = unblock
+                if acc.unblock_at and acc.unblock_at >= unblock - timedelta(seconds=10):
+                    pass  # already locked for at least this long (dedup <10s jitter)
+                else:
+                    acc.status = 'LOCKED'
+                    acc.cooldown_raw = cooldown_raw
+                    acc.locked_at = now
+                    acc.unblock_at = unblock
+                    self._save()
+                    changed = True
             else:
-                self._accounts[email] = AccountStatus(
-                    email=email, status='LOCKED',
+                self._accounts[target_email] = AccountStatus(
+                    email=target_email, status='LOCKED',
                     cooldown_raw=cooldown_raw,
                     locked_at=now, unblock_at=unblock,
                 )
-                if email not in self._order:
-                    self._order.append(email)
-            self._save()
-        self._notify()
+                if target_email not in self._order:
+                    self._order.append(target_email)
+                self._save()
+                changed = True
+        if changed:
+            self._notify()
 
     # ── periodic tick (auto-unlock expired & check storage) ────────
     def tick(self):
