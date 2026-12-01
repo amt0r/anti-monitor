@@ -32,7 +32,7 @@ PROCESS_CHECK_INTERVAL = 180.0       # 3 minutes between process checks
 TIMER_TICK_MS = 60_000               # 1 minute in ms (for UI after())
 STORAGE_POLL_INTERVAL = 5.0
 BG_BUSY_WAIT_MS = 10_000             # 10 seconds busy-wait interval in background
-FG_BUSY_WAIT_MS = 50                 # 50 ms when UI is active
+FG_BUSY_WAIT_MS = 15                 # 15 ms when UI is active
 
 # ── UI Colors (Dark Theme, grey accent) ───────────────────────────
 COLORS = {
@@ -55,5 +55,5 @@ COLORS = {
 
 # ── App info ──────────────────────────────────────────────────────
 APP_NAME = 'Anti Monitor'
-APP_VERSION = '1.0.2'
+APP_VERSION = '1.0.4'
 AUTOSTART_REG_NAME = 'AntiMonitor'

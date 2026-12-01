@@ -115,12 +115,33 @@ class AccountRow(ctk.CTkFrame):
         )
         self._btn_remove.pack(side='left', padx=(4, 0))
 
+        self._last_render_state = None
         self.update_data(account, is_active_in_antigravity)
 
     def update_data(self, account: AccountStatus, is_active: bool):
-        """Update row contents in-place without rebuilding widgets."""
+        """Update row contents in-place without redundant widget redraws."""
         self._email = account.email
-        self._lbl_email.configure(text=account.email)
+        locked = account.is_locked()
+
+        if locked:
+            rem = account.remaining_seconds()
+            color = COLORS['status_yellow'] if rem < 7200 else COLORS['status_red']
+            sub = f'{format_remaining(rem)} left'
+            if account.unblock_at:
+                sub += f'  ·  resets {account.unblock_at.strftime("%b %d, %H:%M")}'
+            sub_color = '#ff8a80' if rem >= 7200 else COLORS['status_yellow']
+        else:
+            color = COLORS['status_green']
+            sub = ''
+            sub_color = ''
+
+        render_state = (account.email, is_active, locked, color, sub, sub_color)
+        if render_state == self._last_render_state:
+            return
+        self._last_render_state = render_state
+
+        if self._lbl_email.cget('text') != account.email:
+            self._lbl_email.configure(text=account.email)
 
         # Active badge
         if is_active:
@@ -131,15 +152,9 @@ class AccountRow(ctk.CTkFrame):
                 self._badge_active.pack_forget()
 
         # Status strip & action button & sub-text
-        if account.is_locked():
-            rem = account.remaining_seconds()
-            color = COLORS['status_yellow'] if rem < 7200 else COLORS['status_red']
+        if locked:
             self._strip.configure(fg_color=color)
-
-            sub = f'{format_remaining(rem)} left'
-            if account.unblock_at:
-                sub += f'  ·  resets {account.unblock_at.strftime("%b %d, %H:%M")}'
-            self._lbl_sub.configure(text=sub, text_color='#ff8a80' if rem >= 7200 else COLORS['status_yellow'])
+            self._lbl_sub.configure(text=sub, text_color=sub_color)
             if not self._lbl_sub.winfo_ismapped():
                 self._lbl_sub.pack(fill='x', pady=(1, 0))
 
@@ -149,7 +164,7 @@ class AccountRow(ctk.CTkFrame):
                 hover_color='#2e7d32',
             )
         else:
-            self._strip.configure(fg_color=COLORS['status_green'])
+            self._strip.configure(fg_color=color)
             if self._lbl_sub.winfo_ismapped():
                 self._lbl_sub.pack_forget()
 
@@ -243,7 +258,137 @@ class MainWindow(ctk.CTk):
         )
         self._lbl_time.pack(side='right', padx=12)
 
+        self._last_status_text = ''
+        self._last_autostart_val = self._autostart_var.get()
+        self._build_modal_overlay()
         self.refresh()
+
+    def _build_modal_overlay(self):
+        """Pre-built in-window squared dialog overlay (avoids OS Toplevel delays)."""
+        self._modal_active = False
+        self._modal_on_submit: Optional[Callable[[str], None]] = None
+
+        self._modal_backdrop = ctk.CTkFrame(
+            self, fg_color='#141414', corner_radius=0,
+        )
+        self._modal_backdrop.bind('<Button-1>', lambda _e: self._close_modal())
+
+        self._modal_card = ctk.CTkFrame(
+            self._modal_backdrop,
+            fg_color=COLORS['bg_secondary'],
+            border_width=1,
+            border_color='#606060',
+            corner_radius=0,
+            width=360,
+        )
+        self._modal_card.place(relx=0.5, rely=0.5, anchor='center')
+        # Prevent clicks inside the card from triggering backdrop close
+        self._modal_card.bind('<Button-1>', lambda _e: 'break')
+
+        self._modal_title = ctk.CTkLabel(
+            self._modal_card, text='',
+            font=('Segoe UI', 13, 'bold'),
+            text_color=COLORS['text_primary'],
+            anchor='w',
+        )
+        self._modal_title.pack(fill='x', padx=18, pady=(14, 6))
+
+        self._modal_prompt = ctk.CTkLabel(
+            self._modal_card, text='',
+            font=('Segoe UI', 11),
+            text_color=COLORS['text_secondary'],
+            justify='left', anchor='w', wraplength=320,
+        )
+        self._modal_prompt.pack(fill='x', padx=18, pady=(0, 10))
+
+        self._modal_entry = ctk.CTkEntry(
+            self._modal_card,
+            width=324, height=32,
+            fg_color=COLORS['bg_primary'],
+            border_color='#505050',
+            text_color=COLORS['text_primary'],
+            font=('Segoe UI', 12),
+            corner_radius=0,
+        )
+        self._modal_entry.pack(fill='x', padx=18, pady=(0, 14))
+        self._modal_entry.bind('<Return>', lambda _e: self._submit_modal())
+        self._modal_entry.bind('<Escape>', lambda _e: self._close_modal())
+
+        btn_row = ctk.CTkFrame(self._modal_card, fg_color='transparent', corner_radius=0)
+        btn_row.pack(fill='x', padx=18, pady=(0, 16))
+
+        self._modal_btn_cancel = ctk.CTkButton(
+            btn_row, text='Cancel', width=90, height=28,
+            font=('Segoe UI', 11),
+            fg_color='#404040', hover_color='#555555',
+            corner_radius=0,
+            command=self._close_modal,
+        )
+        self._modal_btn_cancel.pack(side='right', padx=(8, 0))
+
+        self._modal_btn_ok = ctk.CTkButton(
+            btn_row, text='Confirm', width=90, height=28,
+            font=('Segoe UI', 11, 'bold'),
+            fg_color='#c62828', hover_color='#b71c1c',
+            corner_radius=0,
+            command=self._submit_modal,
+        )
+        self._modal_btn_ok.pack(side='right')
+
+        self.bind('<Escape>', self._on_escape_key)
+
+    def _on_escape_key(self, _event=None):
+        if self._modal_active:
+            self._close_modal()
+
+    def _open_modal(self, title: str, prompt: str, initial_value: str,
+                    confirm_text: str, on_submit: Callable[[str], None],
+                    select_all: bool = False):
+        self._modal_on_submit = on_submit
+        self._modal_title.configure(text=title)
+        self._modal_prompt.configure(text=prompt)
+        self._modal_btn_ok.configure(text=confirm_text)
+
+        self._modal_entry.delete(0, 'end')
+        if initial_value:
+            self._modal_entry.insert(0, initial_value)
+            if select_all:
+                self._modal_entry.select_range(0, 'end')
+
+        self._modal_active = True
+        self._modal_backdrop.place(relx=0, rely=0, relwidth=1, relheight=1)
+        self._modal_backdrop.lift()
+        self._modal_entry.focus_set()
+
+    def _submit_modal(self):
+        if not self._modal_active:
+            return
+        val = self._modal_entry.get()
+        cb = self._modal_on_submit
+        self._close_modal()
+        if cb is not None:
+            cb(val)
+
+    def _close_modal(self):
+        if not self._modal_active:
+            return
+        self._modal_active = False
+        self._modal_on_submit = None
+        self._modal_backdrop.place_forget()
+        self.focus_set()
+        self._sync_hover_under_pointer()
+
+    def _sync_hover_under_pointer(self):
+        """Ensure the button currently under the pointer immediately accepts clicks."""
+        self.update_idletasks()
+        x, y = self.winfo_pointerxy()
+        w = self.winfo_containing(x, y)
+        while w is not None and w is not self:
+            if isinstance(w, ctk.CTkButton):
+                if not w._mouse_inside:
+                    w._on_enter()
+                break
+            w = getattr(w, 'master', None)
 
     # ── autostart toggle ───────────────────────────────────────────
     def _on_autostart_toggle(self):
@@ -300,11 +445,18 @@ class MainWindow(ctk.CTk):
         # Status bar
         ag_status = 'Antigravity: Running' if self._ctrl.antigravity_running else 'Antigravity: Not running'
         active_str = f' | Active: {active_email}' if active_email else ''
-        self._lbl_status.configure(text=f'{ag_status}{active_str}')
+        status_text = f'{ag_status}{active_str}'
+        if status_text != self._last_status_text:
+            self._lbl_status.configure(text=status_text)
+            self._last_status_text = status_text
+
         self._lbl_time.configure(
             text=f'Updated: {datetime.now().strftime("%H:%M:%S")}')
 
-        self._autostart_var.set(autostart.is_enabled_in_task_manager())
+        autostart_enabled = autostart.is_enabled_in_task_manager()
+        if autostart_enabled != self._last_autostart_val:
+            self._autostart_var.set(autostart_enabled)
+            self._last_autostart_val = autostart_enabled
 
     # ── periodic tick (only updates timers in-place) ───────────────
     def _schedule_tick(self):
@@ -337,30 +489,41 @@ class MainWindow(ctk.CTk):
                             callback=self._ctrl.manual_lock)
 
     def _on_remove(self, email: str):
-        dlg = ctk.CTkInputDialog(
-            text=f'Type "yes" to remove\n{email}',
+        def _confirm_remove(ans: str):
+            if ans and ans.strip().lower() in ('yes', 'y'):
+                self._ctrl.remove_account(email)
+                self.refresh()
+                self._sync_hover_under_pointer()
+
+        self._open_modal(
             title='Remove Account',
+            prompt=f'Type "yes" to remove:\n{email}',
+            initial_value='',
+            confirm_text='Remove',
+            on_submit=_confirm_remove,
         )
-        ans = dlg.get_input()
-        self.focus_set()
-        if ans and ans.strip().lower() in ('yes', 'y'):
-            self._ctrl.remove_account(email)
-            self.refresh()
 
     def _ask_hours(self, email: str, title: str, prompt: str,
                    default_val: str, callback: Callable):
-        dlg = ctk.CTkInputDialog(text=f'{prompt}\n(default: {default_val})', title=title)
-        val = dlg.get_input()
-        self.focus_set()
-        if val is not None:
-            val = val.strip() or default_val
+        def _confirm_hours(val: str):
+            raw = val.strip() or default_val
             try:
-                hours = float(val)
+                hours = float(raw)
                 if hours > 0:
                     callback(email, hours)
                     self.refresh()
+                    self._sync_hover_under_pointer()
             except ValueError:
                 pass
+
+        self._open_modal(
+            title=title,
+            prompt=f'{prompt} (default: {default_val})',
+            initial_value=default_val,
+            confirm_text='Lock',
+            on_submit=_confirm_hours,
+            select_all=True,
+        )
 
     # ── show / hide ────────────────────────────────────────────────
     def show(self):
@@ -375,6 +538,7 @@ class MainWindow(ctk.CTk):
         self.focus_force()
 
     def hide(self):
+        self._close_modal()
         self.withdraw()
         try:
             import _tkinter

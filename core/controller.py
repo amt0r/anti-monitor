@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional
@@ -23,6 +24,7 @@ class Controller:
         self._lock = threading.Lock()
         self._antigravity_running = False
         self._active_email: Optional[str] = None
+        self._storage_stat: Optional[tuple[int, int]] = None
         self._load()
         self.check_active_account()
 
@@ -62,9 +64,19 @@ class Controller:
         return self._active_email
 
     def check_active_account(self) -> Optional[str]:
-        """Safely read active account from Antigravity storage."""
+        """Safely read active account from Antigravity storage (cached by mtime & size)."""
+        try:
+            st = os.stat(APP_STORAGE_PATH)
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+        if sig == self._storage_stat:
+            return self._active_email
+
         data = safe_read_json(str(APP_STORAGE_PATH))
-        if data:
+        if data is not None:
+            self._storage_stat = sig
             # Try new key first (agy.*), fallback to old (jetski.*)
             email = data.get('agy.onboarding.lastLoginUsername') or data.get('jetski.onboarding.lastLoginUsername')
             if email and isinstance(email, str) and '@' in email:
