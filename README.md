@@ -95,14 +95,10 @@ Anti Monitor operates along two independent dimensions: **Antigravity Process St
 
 ## 📦 Installation
 
-### Option 1: Windows Installer (Recommended)
-1. Run the installer from `installer_output\AntiMonitor_Setup_1.0.5.exe`.
-2. Choose whether to enable "Start with Windows".
-3. Once installed, Anti Monitor starts in the system tray near your system clock.
+> [!NOTE]
+> Compiled binaries (`dist/`, `build/`, `installer_output/`) and local user data (`accounts_status.json`) are excluded via `.gitignore` and are **not** stored in the Git repository. You can either run directly from source or build the installer locally.
 
-> **Upgrading:** You do not need to uninstall an older version first—running the new installer upgrades in place while preserving your tracked accounts in `%APPDATA%\AntiMonitor\accounts_status.json`.
-
-### Option 2: Run from Source
+### Option 1: Run from Source (Directly from GitHub)
 ```bash
 # Clone the repository
 git clone https://github.com/amt0r/anti-monitor.git
@@ -115,31 +111,44 @@ pip install -r requirements.txt
 python main.py
 ```
 
+### Option 2: Build & Install via Windows Setup (`.exe`)
+1. Clone the repository and build locally with `build.bat` (or download a packaged `AntiMonitor_Setup_*.exe` from **GitHub Releases**, if available).
+2. Run the generated installer: `installer_output\AntiMonitor_Setup_1.0.5.exe`.
+3. Choose whether to enable **"Start with Windows"**.
+4. Once installed, Anti Monitor starts in the system tray near your system clock.
+
+> **Upgrading:** You do not need to uninstall an older version first—running a newer installer upgrades in place while preserving your tracked accounts in `%APPDATA%\AntiMonitor\accounts_status.json`.
+
 ---
 
-## 🛠️ Building
+## 🛠️ Building Locally
 
 ### Requirements
-- Python 3.10+
-- [Inno Setup 6](https://jrsoftware.org/isdl.php) (optional, for compiling the setup `.exe`)
+- Windows 10 / 11
+- Python 3.10+ (`pip install -r requirements.txt`)
+- [Inno Setup 6](https://jrsoftware.org/isdl.php) *(optional—required only if you want `build.bat` to compile the setup `.exe`)*
 
 ### One-Click Build
-Run the build script:
+Run from the repository root:
 ```cmd
 build.bat
 ```
-This script will:
-1. Verify Python dependencies and install PyInstaller.
-2. Build the standalone executable package in `dist\Anti Monitor\`.
-3. Invoke Inno Setup compiler (`ISCC.exe`) to produce `installer_output\AntiMonitor_Setup_1.0.5.exe`.
+Locally (in git-ignored folders), this script will:
+1. Install runtime dependencies from `requirements.txt` and `pyinstaller`.
+2. Verify `icon.ico` exists (generating it via `assets\generate_icon.py` if missing).
+3. Build the standalone executable package in `dist\Anti Monitor\Anti Monitor.exe`.
+4. If Inno Setup 6 (`ISCC.exe`) is installed, compile `installer_output\AntiMonitor_Setup_1.0.5.exe`.
 
 ---
 
-## 📂 Project Architecture
+## 📂 Repository Structure
+
+Files tracked in the GitHub repository:
 
 ```text
 anti-monitor/
-├── assets/                 # Icon generator and media assets
+├── assets/
+│   └── generate_icon.py    # Icon generator script
 ├── core/
 │   ├── controller.py       # State coordinator, account history & timestamp correlation
 │   ├── log_watcher.py      # Event-driven ReadDirectoryChangesW log tailing & quota detection
@@ -156,23 +165,23 @@ anti-monitor/
 │   ├── dir_watcher.py      # Shared Win32 overlapped ReadDirectoryChangesW helper
 │   ├── parsers.py          # Quota regex, glog timestamp parsing & duration formatters
 │   └── safe_io.py          # Win32 non-blocking file I/O primitives
+├── .gitignore              # Excludes build/, dist/, installer_output/, *.spec, accounts_status.json
+├── LICENSE                 # MIT License
+├── README.md               # Documentation
 ├── build.bat               # Automated PyInstaller + Inno Setup build script
+├── icon.ico                # Application icon
 ├── installer.iss           # Inno Setup installation compiler script
 ├── main.py                 # Application entrypoint & lifecycle wiring
-├── tray_icon.py            # System tray icon & async TrayUpdater worker
-├── requirements.txt        # Project dependencies
-└── README.md               # Documentation
+├── requirements.txt        # Python dependencies
+└── tray_icon.py            # System tray icon & async TrayUpdater worker
 ```
 
 ---
 
 ## ⚙️ Data Storage
 
-When installed via `.exe`, Anti Monitor stores tracked accounts and preferences in:
-```text
-%APPDATA%\AntiMonitor\accounts_status.json
-```
-*(When running directly from source via `python main.py`, `accounts_status.json` is stored in the project root and ignored by `.gitignore`.)*
+- **Installed `.exe` (`sys.frozen`):** stores tracked accounts and preferences in `%APPDATA%\AntiMonitor\accounts_status.json`.
+- **Running from source (`python main.py`):** stores `accounts_status.json` in the repository root (ignored by `.gitignore`).
 
 Your data is completely decoupled from program binaries, ensuring that updates and re-installations never overwrite your account configurations.
 
