@@ -46,7 +46,7 @@ def main():
             log_watcher.deactivate()
         try:
             app.after(0, app.refresh)
-            app.after(50, tray.update)
+            tray.request_update()
         except Exception:
             pass
 
@@ -59,9 +59,9 @@ def main():
     def ui_update():
         """Thread-safe UI refresh – schedule on main thread."""
         try:
-            if app.state() != 'withdrawn':
+            if app.state() != 'withdrawn' and threading.current_thread() is not threading.main_thread():
                 app.after(0, app.refresh)
-            app.after(50, tray.update)
+            tray.request_update()
         except Exception:
             pass
 
@@ -83,7 +83,7 @@ def main():
     # Initial check
     proc_detector.start()
     log_watcher.start()
-    app.after(100, tray.update)
+    tray.request_update()
 
     try:
         app.mainloop()

@@ -55,5 +55,5 @@ COLORS = {
 
 # ── App info ──────────────────────────────────────────────────────
 APP_NAME = 'Anti Monitor'
-APP_VERSION = '1.0.1'
+APP_VERSION = '1.0.2'
 AUTOSTART_REG_NAME = 'AntiMonitor'

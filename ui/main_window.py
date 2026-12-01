@@ -35,7 +35,6 @@ class AccountRow(ctk.CTkFrame):
     def __init__(self, master, account: AccountStatus, *,
                  is_active_in_antigravity: bool,
                  on_toggle: Callable[[str], None],
-                 on_edit: Callable[[str], None],
                  on_remove: Callable[[str], None],
                  on_move_up: Callable[[str], None],
                  on_move_down: Callable[[str], None]):
@@ -44,7 +43,6 @@ class AccountRow(ctk.CTkFrame):
         self.pack_propagate(False)
         self._email = account.email
         self._on_toggle = on_toggle
-        self._on_edit = on_edit
         self._on_remove = on_remove
         self._on_move_up = on_move_up
         self._on_move_down = on_move_down
@@ -107,15 +105,6 @@ class AccountRow(ctk.CTkFrame):
             command=lambda: self._on_toggle(self._email),
         )
         self._btn_toggle.pack(side='left', padx=(6, 2))
-
-        self._btn_edit = ctk.CTkButton(
-            self._btn_frame, text='Hours', width=58, height=26,
-            font=('Segoe UI', 11),
-            fg_color='#404040', hover_color='#555555',
-            corner_radius=0,
-            command=lambda: self._on_edit(self._email),
-        )
-        self._btn_edit.pack(side='left', padx=2)
 
         self._btn_remove = ctk.CTkButton(
             self._btn_frame, text='✕', width=26, height=26,
@@ -293,7 +282,6 @@ class MainWindow(ctk.CTk):
                     self._scroll, acc,
                     is_active_in_antigravity=(email == active_email),
                     on_toggle=self._on_toggle,
-                    on_edit=self._on_edit,
                     on_remove=self._on_remove,
                     on_move_up=self._on_move_up,
                     on_move_down=self._on_move_down,
@@ -341,18 +329,12 @@ class MainWindow(ctk.CTk):
             return
         if acc.is_locked():
             self._ctrl.manual_unlock(email)
+            self.refresh()
         else:
             self._ask_hours(email, 'Lock Account',
                             f'Hours until quota resets for\n{email}:',
                             default_val='120',
                             callback=self._ctrl.manual_lock)
-        self.refresh()
-
-    def _on_edit(self, email: str):
-        self._ask_hours(email, 'Edit Cooldown',
-                        f'New cooldown in hours for\n{email}:',
-                        default_val='120',
-                        callback=self._ctrl.update_cooldown)
 
     def _on_remove(self, email: str):
         dlg = ctk.CTkInputDialog(
@@ -360,6 +342,7 @@ class MainWindow(ctk.CTk):
             title='Remove Account',
         )
         ans = dlg.get_input()
+        self.focus_set()
         if ans and ans.strip().lower() in ('yes', 'y'):
             self._ctrl.remove_account(email)
             self.refresh()
@@ -368,6 +351,7 @@ class MainWindow(ctk.CTk):
                    default_val: str, callback: Callable):
         dlg = ctk.CTkInputDialog(text=f'{prompt}\n(default: {default_val})', title=title)
         val = dlg.get_input()
+        self.focus_set()
         if val is not None:
             val = val.strip() or default_val
             try:

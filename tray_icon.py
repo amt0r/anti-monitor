@@ -41,7 +41,7 @@ ICONS = {
 
 
 class TrayIcon:
-    """Runs pystray in a dedicated daemon thread."""
+    """Runs pystray in a dedicated daemon thread with non-blocking updates."""
 
     def __init__(self, controller: 'Controller',
                  on_show: Callable[[], None],
@@ -51,6 +51,12 @@ class TrayIcon:
         self._on_quit = on_quit
         self._icon: pystray.Icon | None = None
         self._thread: threading.Thread | None = None
+        self._update_thread: threading.Thread | None = None
+        self._update_event = threading.Event()
+        self._running = False
+        self._last_icon_key: str | None = None
+        self._last_title: str | None = None
+        self._last_menu_sig = None
 
     def _build_menu(self):
         items = [
@@ -94,6 +100,7 @@ class TrayIcon:
         return pystray.Menu(*items)
 
     def start(self):
+        self._running = True
         self._icon = pystray.Icon(
             APP_NAME,
             icon=ICONS['empty'],
@@ -104,6 +111,25 @@ class TrayIcon:
             target=self._icon.run, daemon=True, name='TrayIcon')
         self._thread.start()
 
+        self._update_thread = threading.Thread(
+            target=self._update_loop, daemon=True, name='TrayUpdater')
+        self._update_thread.start()
+
+    def request_update(self):
+        """Non-blocking signal to refresh the tray icon in the background."""
+        self._update_event.set()
+
+    def _update_loop(self):
+        while self._running:
+            self._update_event.wait()
+            self._update_event.clear()
+            if not self._running:
+                break
+            try:
+                self.update()
+            except Exception:
+                pass
+
     def update(self):
         if not self._icon:
             return
@@ -113,21 +139,38 @@ class TrayIcon:
         else:
             key = self._ctrl.tray_status()
 
-        self._icon.icon = ICONS.get(key, ICONS['empty'])
+        if key != self._last_icon_key:
+            self._icon.icon = ICONS.get(key, ICONS['empty'])
+            self._last_icon_key = key
 
         accs = self._ctrl.get_accounts()
         locked = sum(1 for a in accs if a.is_locked())
         free = len(accs) - locked
         ag = 'Running' if self._ctrl.antigravity_running else 'Not running'
-        active = f' | {self._ctrl.active_email}' if self._ctrl.active_email else ''
-        self._icon.title = f'{APP_NAME} ({ag}{active})\nAvailable: {free} | Locked: {locked}'
+        active_email = self._ctrl.active_email
+        active = f' | {active_email}' if active_email else ''
+        title = f'{APP_NAME} ({ag}{active})\nAvailable: {free} | Locked: {locked}'
+        if title != self._last_title:
+            self._icon.title = title
+            self._last_title = title
 
-        try:
-            self._icon.menu = self._build_menu()
-        except Exception:
-            pass
+        menu_sig = (
+            tuple(
+                (a.email, a.status, format_remaining(a.remaining_seconds()) if a.is_locked() else '', a.email == active_email)
+                for a in accs
+            ),
+            autostart.is_enabled_in_task_manager(),
+        )
+        if menu_sig != self._last_menu_sig:
+            self._last_menu_sig = menu_sig
+            try:
+                self._icon.menu = self._build_menu()
+            except Exception:
+                pass
 
     def stop(self):
+        self._running = False
+        self._update_event.set()
         if self._icon:
             try:
                 self._icon.stop()
