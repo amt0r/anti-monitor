@@ -120,6 +120,8 @@ class ProcessDetector(threading.Thread):
                         if WaitForSingleObject(self._stop_evt, self._interval_ms) == WAIT_OBJECT_0:
                             break
                     self._check_process()
+                    if self._is_active:
+                        self._notify_storage()
         finally:
             if self._stop_evt:
                 CloseHandle(self._stop_evt)

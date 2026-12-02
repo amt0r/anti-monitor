@@ -123,11 +123,16 @@ class LogWatcher(threading.Thread):
                         pass
                     need_poll = False
 
-                kind, names = session.wait()
+                kind, names = session.wait(self._cooldown_ms)
                 if kind == 'ctrl':
                     break
                 if kind == 'error':
                     return False
+                if kind == 'timeout':
+                    # NTFS can buffer directory metadata on open Go handles;
+                    # fall back to checking file size every cooldown_ms.
+                    need_poll = True
+                    continue
 
                 if names is None or target_name in names:
                     try:

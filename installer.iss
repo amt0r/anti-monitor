@@ -1,7 +1,7 @@
 ; Inno Setup Script for Anti Monitor
 
 #define MyAppName "Anti Monitor"
-#define MyAppVersion "1.0.5"
+#define MyAppVersion "1.0.6"
 #define MyAppPublisher "Anti Monitor"
 #define MyAppExeName "Anti Monitor.exe"
 

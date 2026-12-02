@@ -221,7 +221,7 @@ class Controller:
         if changed:
             self._notify()
 
-    # ── periodic tick (auto-unlock expired & check storage) ────────
+    # ── periodic tick (auto-unlock expired) ────────────────────────
     def tick(self):
         changed = False
         with self._lock:
@@ -237,8 +237,6 @@ class Controller:
                 self._save()
         if changed:
             self._notify()
-        if self._antigravity_running:
-            self.check_active_account()
 
     # ── reordering ─────────────────────────────────────────────────
     def move_account_up(self, email: str):
@@ -294,29 +292,6 @@ class Controller:
                 self._save()
         self._notify()
 
-    def update_cooldown(self, email: str, hours: float):
-        with self._lock:
-            acc = self._accounts.get(email)
-            if acc:
-                now = datetime.now()
-                start = acc.locked_at if acc.locked_at else now
-                acc.status = 'LOCKED'
-                acc.locked_at = start
-                acc.unblock_at = start + timedelta(hours=hours)
-                acc.cooldown_hours = hours
-                acc.cooldown_raw = f'{int(hours)}h'
-                self._save()
-        self._notify()
-
-    def add_account(self, email: str):
-        with self._lock:
-            if email not in self._accounts:
-                self._accounts[email] = AccountStatus(email=email)
-                if email not in self._order:
-                    self._order.append(email)
-                self._save()
-        self._notify()
-
     def remove_account(self, email: str):
         with self._lock:
             self._accounts.pop(email, None)
@@ -325,16 +300,11 @@ class Controller:
             self._save()
         self._notify()
 
-    def ensure_tracked(self, email: str):
-        with self._lock:
-            if email not in self._accounts:
-                self._accounts[email] = AccountStatus(email=email)
-                if email not in self._order:
-                    self._order.append(email)
-                self._save()
-                self._notify()
-
     # ── queries ────────────────────────────────────────────────────
+    def has_locked_accounts(self) -> bool:
+        with self._lock:
+            return any(a.is_locked() for a in self._accounts.values())
+
     def get_accounts(self) -> List[AccountStatus]:
         with self._lock:
             res = []

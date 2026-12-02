@@ -53,8 +53,8 @@ Anti Monitor operates along two independent dimensions: **Antigravity Process St
 
 | State | Antigravity | Window | Behavior & Active Checks | Resource Profile |
 | :--- | :--- | :--- | :--- | :--- |
-| **Deep Sleep (Default)** | Not running | Hidden in tray | • `LogWatcher` is suspended on `Event.wait()` (**0 disk/CPU activity**).<br>• `ProcessDetector` sleeps on `ReadDirectoryChangesW` (`%APPDATA%\Antigravity`) with a **60s** safety timeout.<br>• UI loop runs with `10,000 ms` busy-wait interval; `refresh()` is skipped.<br>• **60s** memory-only timer checks if any locked account cooldown has expired. | ~0.00% CPU |
-| **Active Background** | Running | Hidden in tray | • `LogWatcher` watches `%APPDATA%\Antigravity\logs` via `ReadDirectoryChangesW` (reacts on writes to `language_server.log` with a **2s** burst cooldown).<br>• `ProcessDetector` watches `%APPDATA%\Antigravity` for `app_storage.json` (account switches) and `lockfile`/`Preferences`, plus **60s** process check.<br>• **60s** timer expires finished locks and calls cached `check_active_account()`.<br>• UI `refresh()` is skipped. | ~0.00% CPU idle |
+| **Deep Sleep (Default)** | Not running | Hidden in tray | • `LogWatcher` is suspended on `Event.wait()` (**0 disk/CPU activity**).<br>• `ProcessDetector` sleeps on `ReadDirectoryChangesW` (`%APPDATA%\Antigravity`) with a **60s** safety timeout.<br>• UI loop runs with `10,000 ms` busy-wait interval; `refresh()` is skipped.<br>• **60s** expiration timer runs **only if at least 1 account is locked** (0 timers when all accounts are available). | ~0.00% CPU |
+| **Active Background** | Running | Hidden in tray | • `LogWatcher` watches `%APPDATA%\Antigravity\logs` via `ReadDirectoryChangesW` with a **2s** bounded timeout fallback (catches both instant NTFS events and buffered open-handle writes within ≤2s).<br>• `ProcessDetector` watches `%APPDATA%\Antigravity` for `app_storage.json` (account switches) and `lockfile`/`Preferences`, plus **60s** process check.<br>• **60s** expiration timer runs **only if ≥1 account is locked**.<br>• UI `refresh()` is skipped. | ~0.00% CPU idle |
 | **Interactive (Idle IDE)** | Not running | Open | • Same background checks as **Deep Sleep**.<br>• UI switches `_tkinter` busy-wait interval to **15 ms** for instant button/scroll response.<br>• **60s** timer refreshes countdown labels (cached rows skip unchanged redraws). | 0% idle, snappy UI |
 | **Interactive (Active IDE)** | Running | Open | • Same background watchers as **Active Background**.<br>• UI busy-wait interval is **15 ms**.<br>• Any quota hit, account switch, or **60s** timer immediately updates visible cards and `TrayUpdater`. | < 0.1% on updates |
 
@@ -76,7 +76,7 @@ Anti Monitor operates along two independent dimensions: **Antigravity Process St
 | :--- | :--- | :--- |
 | **Not Running → Running** | **Event-driven** *(primary)* + **60s timer** *(fallback)* | Touching `lockfile`, `Preferences`, or `app_storage.json` in `%APPDATA%\Antigravity` wakes `ProcessDetector` (`60 ms` settle); verified via Win32 `CreateToolhelp32Snapshot` (`Antigravity.exe`). Immediately syncs `check_active_account()` and activates `LogWatcher`. |
 | **Running → Not Running** | **Event-driven** *(if files change)* + **60s timer** *(guaranteed)* | Deletion/modification of `lockfile` or `Preferences`, or next `60s` snapshot when no `Antigravity.exe` process exists (handles crashes where `lockfile` stays on disk). Deactivates `LogWatcher` back into deep sleep and sets tray icon to Grey. |
-| **Hidden → Open Window** | **User action** | Left-clicking tray icon or selecting **Show / Hide**. Sets `_tkinter` busy-wait to `15 ms`, runs `check_active_account()` (cached), shows window, and focuses it. |
+| **Hidden → Open Window** | **User action** | Left-clicking tray icon or selecting **Show / Hide**. Sets `_tkinter` busy-wait to `15 ms`, expires any due locks (`tick()`), syncs `check_active_account()` (cached) & autostart state, shows window, and ensures the `60s` UI timer is active. |
 | **Open Window → Hidden** | **User action** | Clicking window close (`X`) or **Show / Hide**. Closes any open modal overlay, calls `withdraw()` (never destroys widgets), and restores `10,000 ms` busy-wait. |
 
 ---
@@ -86,9 +86,9 @@ Anti Monitor operates along two independent dimensions: **Antigravity Process St
 | Check / Worker | Trigger Mechanism | Interval / Cooldown | What It Does |
 | :--- | :--- | :--- | :--- |
 | **Process detection** (`ProcessDetector`) | **Event-driven** (`ReadDirectoryChangesW` on `lockfile`, `Preferences`, `app_storage.json`) + **Timer fallback** | Instant (`60 ms` settle + `1s` burst cooldown) / **60 s** max timeout | Runs Win32 `CreateToolhelp32Snapshot` (~11 ms) to verify `Antigravity.exe` state. |
-| **Active account tracking** (`Controller.check_active_account`) | **Event-driven** (`app_storage.json` change) + **Window open** + **Process start** + **60s tick** | Instant (`60 ms` settle + `1s` cooldown) / **60 s** fallback | Checks `(st_mtime_ns, st_size)` (~0.06 ms); parses `app_storage.json` only on actual change, updates `_account_history`, saves `last_active_email`, refreshes UI/tray. |
-| **Quota log watching** (`LogWatcher`) | **Event-driven** (`ReadDirectoryChangesW` on `language_server.log`, active only when IDE runs) | Instant on write, followed by **2.0 s** burst cooldown (then trailing `_poll()`) | Ignores `main.log` noise; detects truncation or `st_ctime_ns` log rotation; reads only newly appended bytes via `CreateFileW` (`FILE_SHARE_ALL`); extracts `RESOURCE_EXHAUSTED` cooldown & glog timestamp. |
-| **Cooldown expiration** (`Controller.tick`) | **Timer** (`MainWindow._schedule_tick`) | **60 s** (`TIMER_TICK_MS = 60_000`) | Unlocks expired accounts (`unblock_at <= now`) in memory; triggers `check_active_account()` if Antigravity is running; refreshes visible window. |
+| **Active account tracking** (`Controller.check_active_account`) | **Event-driven** (`app_storage.json` change) + **Window open** + **Process start** *(+ 60s fallback only if watcher unavailable)* | Instant (`60 ms` settle + `1s` cooldown) | Checks `(st_mtime_ns, st_size)` (~0.06 ms); parses `app_storage.json` only on actual change, updates `_account_history`, saves `last_active_email`, refreshes UI/tray. |
+| **Quota log watching** (`LogWatcher`) | **Event-driven** (`ReadDirectoryChangesW` on `language_server.log`) + **2s timeout fallback** *(active only when IDE runs)* | Instant on NTFS notify, or **≤ 2.0 s** on buffered writes (`2.0 s` burst cooldown) | Ignores `main.log` noise; detects truncation or `st_ctime_ns` log rotation; reads only newly appended bytes via `CreateFileW` (`FILE_SHARE_ALL`); extracts `RESOURCE_EXHAUSTED` cooldown & glog timestamp. |
+| **Cooldown expiration** (`Controller.tick`) | **Conditional timer** (`MainWindow._schedule_tick`) | **60 s** *(only while window is open OR ≥1 account is locked)* | Unlocks expired accounts (`unblock_at <= now`) in memory and refreshes visible window. |
 | **Tray icon / menu refresh** (`TrayUpdater`) | **Event-driven** (`threading.Event` via `request_update()`) | On state change only (`0%` CPU wait) | Updates icon color, tooltip, and menu only when their cached signatures actually change (off the UI thread). |
 
 ---
@@ -113,7 +113,7 @@ python main.py
 
 ### Option 2: Build & Install via Windows Setup (`.exe`)
 1. Clone the repository and build locally with `build.bat` (or download a packaged `AntiMonitor_Setup_*.exe` from **GitHub Releases**, if available).
-2. Run the generated installer: `installer_output\AntiMonitor_Setup_1.0.5.exe`.
+2. Run the generated installer: `installer_output\AntiMonitor_Setup_1.0.6.exe`.
 3. Choose whether to enable **"Start with Windows"**.
 4. Once installed, Anti Monitor starts in the system tray near your system clock.
 
@@ -137,7 +137,7 @@ Locally (in git-ignored folders), this script will:
 1. Install runtime dependencies from `requirements.txt` and `pyinstaller`.
 2. Verify `icon.ico` exists (generating it via `assets\generate_icon.py` if missing).
 3. Build the standalone executable package in `dist\Anti Monitor\Anti Monitor.exe`.
-4. If Inno Setup 6 (`ISCC.exe`) is installed, compile `installer_output\AntiMonitor_Setup_1.0.5.exe`.
+4. If Inno Setup 6 (`ISCC.exe`) is installed, compile `installer_output\AntiMonitor_Setup_1.0.6.exe`.
 
 ---
 

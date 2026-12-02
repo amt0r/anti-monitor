@@ -13,7 +13,6 @@ or directly from Task Manager.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import winreg
 from pathlib import Path
@@ -110,19 +109,3 @@ def set_autostart(enable: bool) -> bool:
         return True
     except OSError:
         return False
-
-
-def open_task_manager():
-    """Launch Windows Task Manager to the Startup tab or standard."""
-    try:
-        subprocess.Popen(['taskmgr.exe'], shell=False)
-    except Exception:
-        pass
-
-
-def open_windows_startup_settings():
-    """Open Windows Settings -> Apps -> Startup."""
-    try:
-        os.system('start ms-settings:startupapps')
-    except Exception:
-        pass

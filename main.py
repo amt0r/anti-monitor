@@ -64,8 +64,12 @@ def main():
     def ui_update():
         """Thread-safe UI refresh – schedule on main thread."""
         try:
-            if app.state() != 'withdrawn' and threading.current_thread() is not threading.main_thread():
-                app.after(0, app.refresh)
+            if threading.current_thread() is not threading.main_thread():
+                def _on_main():
+                    if app.state() != 'withdrawn':
+                        app.refresh()
+                    app.ensure_tick_scheduled()
+                app.after(0, _on_main)
             tray.request_update()
         except Exception:
             pass

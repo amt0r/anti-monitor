@@ -30,7 +30,6 @@ ANTIGRAVITY_PROCESS = 'Antigravity.exe'
 LOG_POLL_INTERVAL = 2.0
 PROCESS_CHECK_INTERVAL = 60.0        # 1 minute fallback between process checks
 TIMER_TICK_MS = 60_000               # 1 minute in ms (for UI after())
-STORAGE_POLL_INTERVAL = 5.0
 BG_BUSY_WAIT_MS = 10_000             # 10 seconds busy-wait interval in background
 FG_BUSY_WAIT_MS = 15                 # 15 ms when UI is active
 
@@ -55,5 +54,5 @@ COLORS = {
 
 # ── App info ──────────────────────────────────────────────────────
 APP_NAME = 'Anti Monitor'
-APP_VERSION = '1.0.5'
+APP_VERSION = '1.0.6'
 AUTOSTART_REG_NAME = 'AntiMonitor'

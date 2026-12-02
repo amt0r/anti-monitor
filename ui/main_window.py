@@ -182,6 +182,7 @@ class MainWindow(ctk.CTk):
         super().__init__()
         self._ctrl = controller
         self._rows: Dict[str, AccountRow] = {}
+        self._tick_job: Optional[str] = None
 
         # ── window setup ───────────────────────────────────────────
         self.title(f'{APP_NAME} v{APP_VERSION}')
@@ -191,10 +192,10 @@ class MainWindow(ctk.CTk):
         self.protocol('WM_DELETE_WINDOW', self._on_close)
 
         self._build_ui()
-        self._schedule_tick()
 
         # Start hidden in tray
         self.withdraw()
+        self.ensure_tick_scheduled()
         try:
             import _tkinter
             _tkinter.setbusywaitinterval(BG_BUSY_WAIT_MS)
@@ -453,17 +454,27 @@ class MainWindow(ctk.CTk):
         self._lbl_time.configure(
             text=f'Updated: {datetime.now().strftime("%H:%M:%S")}')
 
+    def _sync_autostart_switch(self):
         autostart_enabled = autostart.is_enabled_in_task_manager()
         if autostart_enabled != self._last_autostart_val:
             self._autostart_var.set(autostart_enabled)
             self._last_autostart_val = autostart_enabled
 
+    def _is_visible(self) -> bool:
+        return self.state() != 'withdrawn' and bool(self.winfo_viewable() or self.winfo_ismapped())
+
+    def ensure_tick_scheduled(self):
+        """Run the 60s expiration/refresh timer only when window is open or an account is locked."""
+        if self._tick_job is None and (self._is_visible() or self._ctrl.has_locked_accounts()):
+            self._tick_job = self.after(TIMER_TICK_MS, self._schedule_tick)
+
     # ── periodic tick (only updates timers in-place) ───────────────
     def _schedule_tick(self):
+        self._tick_job = None
         self._ctrl.tick()
-        if self.state() != 'withdrawn' and (self.winfo_viewable() or self.winfo_ismapped()):
+        if self._is_visible():
             self.refresh()
-        self.after(TIMER_TICK_MS, self._schedule_tick)
+        self.ensure_tick_scheduled()
 
     # ── callbacks ──────────────────────────────────────────────────
     def _on_move_up(self, email: str):
@@ -512,6 +523,7 @@ class MainWindow(ctk.CTk):
                 if hours > 0:
                     callback(email, hours)
                     self.refresh()
+                    self.ensure_tick_scheduled()
                     self._sync_hover_under_pointer()
             except ValueError:
                 pass
@@ -532,9 +544,12 @@ class MainWindow(ctk.CTk):
             _tkinter.setbusywaitinterval(FG_BUSY_WAIT_MS)
         except Exception:
             pass
+        self._ctrl.tick()
         self._ctrl.check_active_account()
+        self._sync_autostart_switch()
         self.deiconify()
         self.refresh()
+        self.ensure_tick_scheduled()
         self.lift()
         self.focus_force()
 
